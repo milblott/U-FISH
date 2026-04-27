@@ -216,13 +216,28 @@ class UFish():
         """Return the model/session pair to use for inference."""
         if orientation == 'vertical':
             if self.vertical_ort_session is not None:
+                logger.debug(
+                    "Infer backend selected: orientation=vertical, "
+                    "backend=onnx")
                 return None, self.vertical_ort_session, 'vertical'
             if self.vertical_model is not None:
+                logger.debug(
+                    "Infer backend selected: orientation=vertical, "
+                    "backend=torch")
                 return self.vertical_model, None, 'vertical'
+            logger.debug(
+                "Infer backend fallback: orientation=vertical requested, "
+                "using axial backend because no vertical backend is loaded")
             return self._get_infer_backend('axial')
         if orientation != 'axial':
             raise ValueError(
                 f'Unknown orientation: {orientation}')
+        if self.ort_session is not None:
+            logger.debug(
+                "Infer backend selected: orientation=axial, backend=onnx")
+        elif self.model is not None:
+            logger.debug(
+                "Infer backend selected: orientation=axial, backend=torch")
         return self.model, self.ort_session, 'axial'
 
     def load_weights_from_internet(
@@ -516,6 +531,9 @@ class UFish():
                 from .utils.img import enhance_blend_3d
                 logger.info(
                     "Blending 3D image from 3 directions: z, y, x.")
+                logger.debug(
+                    "3D blend routing: XY->axial, XZ/YZ->vertical "
+                    "(vertical falls back to axial if unavailable)")
                 output = enhance_blend_3d(
                     img,
                     partial(self._enhance_img3d, orientation='axial'),
