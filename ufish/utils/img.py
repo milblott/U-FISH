@@ -310,15 +310,21 @@ def enhance_blend_3d(
         enh_func: T.Callable[[np.ndarray, int], np.ndarray],
         axes: str,
         batch_size: int = 4,
+        enh_func_vertical: T.Optional[
+            T.Callable[[np.ndarray, int], np.ndarray]] = None,
         ) -> np.ndarray:
     """Run enhancement along 3 directions and blend the results.
 
     Args:
-        enh_func: Enhancement function.
+        enh_func: Enhancement function for axial (XY) slices.
+        enh_func_vertical: Enhancement function for vertical (XZ/YZ)
+            slices. If None, enh_func will be reused.
         img: Image to enhance.
         axes: Axes of the image.
         batch_size: Batch size for enhancement.
     """
+    if enh_func_vertical is None:
+        enh_func_vertical = enh_func
     if axes != 'zyx':
         # move z to the first axis
         z_idx = axes.index('z')
@@ -330,14 +336,14 @@ def enhance_blend_3d(
     yimg_size = np.array(img_y.shape[1:]).prod()
     factor_y = int(zimg_size / yimg_size)
     bz_y = max(batch_size * factor_y, 1)
-    enh_y = enh_func(img_y, bz_y)
+    enh_y = enh_func_vertical(img_y, bz_y)
     enh_y = np.moveaxis(enh_y, 0, 1)
 
     img_x = np.moveaxis(img, 2, 0)
     ximg_size = np.array(img_x.shape[1:]).prod()
     factor_x = int(zimg_size / ximg_size)
     bz_x = max(batch_size * factor_x, 1)
-    enh_x = enh_func(img_x, bz_x)
+    enh_x = enh_func_vertical(img_x, bz_x)
     enh_x = np.moveaxis(enh_x, 0, 2)
     enh_img = enh_z * enh_y * enh_x
     return enh_img

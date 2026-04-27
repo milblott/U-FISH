@@ -496,7 +496,11 @@ class UFish():
                 logger.info(
                     "Blending 3D image from 3 directions: z, y, x.")
                 output = enhance_blend_3d(
-                    img, self._enhance_img3d, axes=axes,
+                    img,
+                    partial(self._enhance_img3d, orientation='axial'),
+                    enh_func_vertical=partial(
+                        self._enhance_img3d, orientation='vertical'),
+                    axes=axes,
                     batch_size=batch_size)
             else:
                 output = self._enhance_img3d(img, batch_size=batch_size)
