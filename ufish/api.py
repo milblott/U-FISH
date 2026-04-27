@@ -302,6 +302,8 @@ class UFish():
             self,
             weights_path: T.Optional[str] = None,
             weights_file: T.Optional[str] = None,
+            vertical_weights_path: T.Optional[str] = None,
+            vertical_weights_file: T.Optional[str] = None,
             max_retry: int = 8,
             force_download: bool = False,
             orientation: T.Literal['axial', 'vertical'] = 'axial',
@@ -313,6 +315,9 @@ class UFish():
             weights_file: The name of the weights file on the internet.
                 See https://huggingface.co/GangCaoLab/U-FISH/tree/main
                 for available weights files.
+            vertical_weights_path: Optional path to vertical-model weights.
+            vertical_weights_file: Optional vertical-model weights file name
+                from the remote weights store.
             max_retry: The maximum number of retries to download the weights.
             force_download: Whether to force download the weights.
         """
@@ -331,6 +336,22 @@ class UFish():
                 weights_path = osp.join(STATC_STORE_PATH, DEFAULT_WEIGHTS_FILE)
                 self.load_weights_from_path(
                     weights_path, orientation=orientation)
+        if orientation == 'axial':
+            if vertical_weights_path is not None:
+                self.load_weights_from_path(
+                    vertical_weights_path, orientation='vertical')
+            elif vertical_weights_file is not None:
+                self.load_weights_from_internet(
+                    weights_file=vertical_weights_file,
+                    max_retry=max_retry,
+                    force_download=force_download,
+                    orientation='vertical',
+                )
+        elif (vertical_weights_path is not None) or \
+                (vertical_weights_file is not None):
+            raise ValueError(
+                'vertical_weights_path and vertical_weights_file are only '
+                'supported when loading axial/default weights.')
         return self
 
     def _load_pth_file(
