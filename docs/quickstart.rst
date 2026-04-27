@@ -104,6 +104,40 @@ U-FISH supports 3D image stacks:
    # spots_3d will have columns: z, y, x
    print(spots_3d.head())
 
+By default, U-FISH uses one model for all inference. That same model is used
+for XY slices and, when 3D blending is enabled, for the XZ and YZ views too.
+
+You can optionally load a second model for vertical views. In dual-model mode,
+the axial model is used for XY slices, while the vertical model is used for XZ
+and YZ slices. The vertical model is only used when ``blend_3d=True``. If
+vertical weights are not provided, U-FISH falls back to the axial model.
+
+Because 3D fusion is multiplicative, both models should produce compatible
+score scales.
+
+.. code-block:: python
+
+   from ufish.api import UFish
+
+   ufish = UFish(device="cpu")
+   ufish.load_weights(
+       weights_path="axial_model.onnx",
+       vertical_weights_path="vertical_model.onnx",
+   )
+
+   spots_3d, enhanced_3d = ufish.predict(
+       img_3d,
+       axes="zyx",
+       blend_3d=True,
+   )
+
+.. code-block:: bash
+
+   ufish load-weights \
+     --weights-path axial_model.onnx \
+     --vertical-weights-path vertical_model.onnx \
+     - predict stack.tiff spots.csv --blend-3d True
+
 Multi-channel Images
 --------------------
 
