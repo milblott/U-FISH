@@ -45,8 +45,14 @@ class UFish():
         """
         self._device = device
         self._infer_mode = False
+        self._vertical_infer_mode = False
+        self._model_type = 'ufish'
+        self._model_init_kwargs: dict = {}
         self.model: T.Optional["nn.Module"] = None
+        self.vertical_model: T.Optional["nn.Module"] = None
         self.ort_session: T.Optional["onnxruntime.InferenceSession"] = None
+        self.vertical_ort_session: T.Optional[
+            "onnxruntime.InferenceSession"] = None
         if default_weights_file is None:
             default_weights_file = DEFAULT_WEIGHTS_FILE
         self.default_weights_file = default_weights_file
@@ -54,6 +60,31 @@ class UFish():
         self.local_store_path = Path(
             os.path.expanduser(local_store_path))
         self.weight_path: T.Optional[str] = None
+        self.vertical_weight_path: T.Optional[str] = None
+
+    def _build_model(
+            self,
+            model_type: str = 'ufish',
+            **kwargs) -> "nn.Module":
+        """Build a model instance without assigning it to a slot."""
+        if model_type == 'ufish':
+            from .model.network.ufish_net import UFishNet
+            model = UFishNet(**kwargs)
+        elif model_type == 'spot_learn':
+            from .model.network.spot_learn import SpotLearn
+            model = SpotLearn(**kwargs)
+        elif model_type == 'det_net':
+            from .model.network.det_net import DetNet
+            model = DetNet(**kwargs)
+        elif model_type.endswith('.py'):
+            with open(model_type, 'r') as f:
+                code = f.read()
+            vars = {}
+            exec(code, vars, vars)
+            model = vars['Net'](**kwargs)
+        else:
+            raise ValueError(f'Unknown model type: {model_type}')
+        return model
 
     @cached_property
     def device(self) -> "torch.device":
@@ -105,23 +136,9 @@ class UFish():
                 'ufish', 'spot_learn', ...
             kwargs: Other arguments for the model.
         """
-        if model_type == 'ufish':
-            from .model.network.ufish_net import UFishNet
-            self.model = UFishNet(**kwargs)
-        elif model_type == 'spot_learn':
-            from .model.network.spot_learn import SpotLearn
-            self.model = SpotLearn(**kwargs)
-        elif model_type == 'det_net':
-            from .model.network.det_net import DetNet
-            self.model = DetNet(**kwargs)
-        elif model_type.endswith('.py'):
-            with open(model_type, 'r') as f:
-                code = f.read()
-            vars = {}
-            exec(code, vars, vars)
-            self.model = vars['Net'](**kwargs)
-        else:
-            raise ValueError(f'Unknown model type: {model_type}')
+        self._model_type = model_type
+        self._model_init_kwargs = dict(kwargs)
+        self.model = self._build_model(model_type, **kwargs)
         params = sum(p.numel() for p in self.model.parameters())
         logger.info(
             f'Initializing {model_type} model with kwargs: {kwargs}')
@@ -176,6 +193,7 @@ class UFish():
             weights_file: T.Optional[str] = None,
             max_retry: int = 8,
             force_download: bool = False,
+            orientation: T.Literal['axial', 'vertical'] = 'axial',
             ) -> None:
         """Load weights from the huggingface repo.
 
@@ -213,11 +231,13 @@ class UFish():
             else:
                 raise RuntimeError(
                     f'Error downloading weights from {weight_url}.')
-        self.load_weights_from_path(local_weight_path)
+        self.load_weights_from_path(
+            local_weight_path, orientation=orientation)
 
     def load_weights_from_path(
             self,
             path: T.Union[Path, str],
+            orientation: T.Literal['axial', 'vertical'] = 'axial',
             ) -> None:
         """Load weights from a local file.
         The file can be a .pth file or an .onnx file.
@@ -226,11 +246,17 @@ class UFish():
             path: The path to the weights file.
         """
         path = str(path)
-        self.weight_path = path
+        if orientation == 'axial':
+            self.weight_path = path
+        elif orientation == 'vertical':
+            self.vertical_weight_path = path
+        else:
+            raise ValueError(
+                f'Unknown orientation: {orientation}')
         if path.endswith('.pth'):
-            self._load_pth_file(path)
+            self._load_pth_file(path, orientation=orientation)
         elif path.endswith('.onnx'):
-            self._load_onnx(path)
+            self._load_onnx(path, orientation=orientation)
         else:
             raise ValueError(
                 'Weights file must be a pth file or an onnx file.')
@@ -241,6 +267,7 @@ class UFish():
             weights_file: T.Optional[str] = None,
             max_retry: int = 8,
             force_download: bool = False,
+            orientation: T.Literal['axial', 'vertical'] = 'axial',
             ):
         """Load weights from a local file or the internet.
 
@@ -253,38 +280,64 @@ class UFish():
             force_download: Whether to force download the weights.
         """
         if weights_path is not None:
-            self.load_weights_from_path(weights_path)
+            self.load_weights_from_path(
+                weights_path, orientation=orientation)
         else:
             if weights_file is not None:
                 self.load_weights_from_internet(
                     weights_file=weights_file,
                     max_retry=max_retry,
                     force_download=force_download,
+                    orientation=orientation,
                 )
             else:
                 weights_path = osp.join(STATC_STORE_PATH, DEFAULT_WEIGHTS_FILE)
-                self.load_weights_from_path(weights_path)
+                self.load_weights_from_path(
+                    weights_path, orientation=orientation)
         return self
 
-    def _load_pth_file(self, path: T.Union[Path, str]) -> None:
-        """Load weights from a local file.
-
-        Args:
-            path: The path to the pth weights file."""
+    def _load_pth_file(
+            self,
+            path: T.Union[Path, str],
+            orientation: T.Literal['axial', 'vertical'] = 'axial',
+            ) -> None:
+        """Load weights from a local pth file."""
         import torch
-        if self.model is None:
-            self.init_model()
-        assert self.model is not None
         path = str(path)
         logger.info(f'Loading weights from {path}')
+        if orientation == 'axial':
+            if self.model is None:
+                self.init_model()
+            model = self.model
+        elif orientation == 'vertical':
+            if self.vertical_model is None:
+                self.vertical_model = self._build_model(
+                    self._model_type, **self._model_init_kwargs)
+                params = sum(
+                    p.numel() for p in self.vertical_model.parameters())
+                logger.info(
+                    'Initializing vertical '
+                    f'{self._model_type} model with kwargs: '
+                    f'{self._model_init_kwargs}')
+                logger.info(f'Number of parameters: {params}')
+                self.vertical_model = self.vertical_model.to(self.device)
+            model = self.vertical_model
+        else:
+            raise ValueError(
+                f'Unknown orientation: {orientation}')
+        assert model is not None
         state_dict = torch.load(path, map_location=self.device)
-        self.model.load_state_dict(state_dict)
-        self.ort_session = None
+        model.load_state_dict(state_dict)
+        if orientation == 'axial':
+            self.ort_session = None
+        else:
+            self.vertical_ort_session = None
 
     def _load_onnx(
             self,
             onnx_path: T.Union[Path, str],
             providers: T.Optional[T.List[str]] = None,
+            orientation: T.Literal['axial', 'vertical'] = 'axial',
             ) -> None:
         """Load weights from a local ONNX file,
         and create an onnxruntime session.
@@ -302,9 +355,17 @@ class UFish():
             providers = providers or ['DmlExecutionProvider']
         else:
             providers = providers or ['CPUExecutionProvider']
-        self.ort_session = onnxruntime.InferenceSession(
+        session = onnxruntime.InferenceSession(
             onnx_path, providers=providers)
-        self.model = None
+        if orientation == 'axial':
+            self.ort_session = session
+            self.model = None
+        elif orientation == 'vertical':
+            self.vertical_ort_session = session
+            self.vertical_model = None
+        else:
+            raise ValueError(
+                f'Unknown orientation: {orientation}')
 
     def infer(self, img: np.ndarray) -> np.ndarray:
         """Infer the image using the U-Net model."""
