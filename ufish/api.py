@@ -175,18 +175,55 @@ class UFish():
             },
         )
 
-    def _turn_on_infer_mode(self, trace_model: bool = False) -> None:
+    def _turn_on_infer_mode(
+            self,
+            trace_model: bool = False,
+            orientation: T.Literal['axial', 'vertical'] = 'axial',
+            ) -> None:
         """Turn on the infer mode."""
-        if self._infer_mode:
-            return
-        self._infer_mode = True
-        assert self.model is not None
-        self.model.eval()
+        if orientation == 'axial':
+            if self._infer_mode:
+                return
+            self._infer_mode = True
+            model = self.model
+        elif orientation == 'vertical':
+            if self._vertical_infer_mode:
+                return
+            self._vertical_infer_mode = True
+            model = self.vertical_model
+        else:
+            raise ValueError(
+                f'Unknown orientation: {orientation}')
+        assert model is not None
+        model.eval()
         if trace_model:
             import torch
-            device = next(self.model.parameters()).device
+            device = next(model.parameters()).device
             inp = torch.rand(1, 1, 512, 512).to(device)
-            self.model = torch.jit.trace(self.model, inp)
+            model = torch.jit.trace(model, inp)
+            if orientation == 'axial':
+                self.model = model
+            else:
+                self.vertical_model = model
+
+    def _get_infer_backend(
+            self,
+            orientation: T.Literal['axial', 'vertical'] = 'axial',
+            ) -> T.Tuple[
+                T.Optional["nn.Module"],
+                T.Optional["onnxruntime.InferenceSession"],
+                T.Literal['axial', 'vertical']]:
+        """Return the model/session pair to use for inference."""
+        if orientation == 'vertical':
+            if self.vertical_ort_session is not None:
+                return None, self.vertical_ort_session, 'vertical'
+            if self.vertical_model is not None:
+                return self.vertical_model, None, 'vertical'
+            return self._get_infer_backend('axial')
+        if orientation != 'axial':
+            raise ValueError(
+                f'Unknown orientation: {orientation}')
+        return self.model, self.ort_session, 'axial'
 
     def load_weights_from_internet(
             self,
@@ -367,35 +404,49 @@ class UFish():
             raise ValueError(
                 f'Unknown orientation: {orientation}')
 
-    def infer(self, img: np.ndarray) -> np.ndarray:
+    def infer(
+            self,
+            img: np.ndarray,
+            orientation: T.Literal['axial', 'vertical'] = 'axial',
+            ) -> np.ndarray:
         """Infer the image using the U-Net model."""
-        if self.ort_session is not None:
-            output = self._infer_onnx(img)
-        elif self.model is not None:
-            output = self._infer_torch(img)
+        model, ort_session, infer_orientation = self._get_infer_backend(
+            orientation=orientation)
+        if ort_session is not None:
+            output = self._infer_onnx(img, ort_session=ort_session)
+        elif model is not None:
+            output = self._infer_torch(
+                img, model=model, orientation=infer_orientation)
         else:
             raise RuntimeError(
                 'Both torch model and ONNX model are not initialized.')
         return output
 
-    def _infer_torch(self, img: np.ndarray) -> np.ndarray:
+    def _infer_torch(
+            self,
+            img: np.ndarray,
+            model: "nn.Module",
+            orientation: T.Literal['axial', 'vertical'] = 'axial',
+            ) -> np.ndarray:
         """Infer the image using the torch model."""
-        self._turn_on_infer_mode()
-        assert self.model is not None
+        self._turn_on_infer_mode(orientation=orientation)
         import torch
         tensor = torch.from_numpy(img).float()
         if self.device.type == 'cuda':
             tensor = tensor.cuda()
         with torch.no_grad():
-            output = self.model(tensor)
+            output = model(tensor)
         output = output.detach().cpu().numpy()
         return output
 
-    def _infer_onnx(self, img: np.ndarray) -> np.ndarray:
+    def _infer_onnx(
+            self,
+            img: np.ndarray,
+            ort_session: "onnxruntime.InferenceSession",
+            ) -> np.ndarray:
         """Infer the image using the ONNX model."""
-        assert self.ort_session is not None
-        ort_inputs = {self.ort_session.get_inputs()[0].name: img}
-        ort_outs = self.ort_session.run(None, ort_inputs)
+        ort_inputs = {ort_session.get_inputs()[0].name: img}
+        ort_outs = ort_session.run(None, ort_inputs)
         output = ort_outs[0]
         return output
 
