@@ -456,7 +456,11 @@ class UFish():
         return output
 
     def _enhance_img3d(
-            self, img: np.ndarray, batch_size: int = 4) -> np.ndarray:
+            self,
+            img: np.ndarray,
+            batch_size: int = 4,
+            orientation: T.Literal['axial', 'vertical'] = 'axial',
+            ) -> np.ndarray:
         """Enhance a 3D image."""
         logger.info(
             f'Enhancing 3D image in shape {img.shape}, '
@@ -466,7 +470,8 @@ class UFish():
             logger.info(
                 f'Enhancing slice {i}-{i+batch_size}/{output.shape[0]}')
             _slice = img[i:i+batch_size][:, np.newaxis]
-            output[i:i+batch_size] = self.infer(_slice)[:, 0]
+            output[i:i+batch_size] = self.infer(
+                _slice, orientation=orientation)[:, 0]
         return output
 
     def _enhance_2d_or_3d(
